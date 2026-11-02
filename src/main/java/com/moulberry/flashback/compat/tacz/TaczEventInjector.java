@@ -210,10 +210,21 @@ public class TaczEventInjector {
             resetPositioningState();
         }
 
-        LivingEntity listener = resolveListener(entityId);
-        if (listener != null) {
-            playSoundForEvent(path, gunItem, listener);
-        }
+        // Resolve the shooter and play the sound on the render thread. Entity spawn
+        // packets are processed there, so looking entities up from the replay (server)
+        // thread can race and miss entities that do exist — and SoundManager should
+        // only be used from the render thread anyway. pendingRunnables is drained by
+        // the aim tick callback registered above.
+        int soundEntityId = entityId;
+        ItemStack soundGunItem = gunItem.copy();
+        String soundPath = path;
+        pendingRunnables.add(() -> {
+            if (!Flashback.isInReplay()) return;
+            LivingEntity listener = resolveListener(soundEntityId);
+            if (listener != null) {
+                playSoundForEvent(soundPath, soundGunItem, listener);
+            }
+        });
     }
 
     /**
@@ -455,13 +466,28 @@ public class TaczEventInjector {
         return null;
     }
 
+    /**
+     * Resolves the entity a gun sound should be played on.
+     *
+     * <p>If the shooter isn't spawned on this client (typically because they are far
+     * outside entity tracking range), this returns {@code null} so no sound is played —
+     * matching vanilla TACZ, whose client-side handlers skip these events entirely.
+     * Previously this fell back to the spectated/local player, which played distant
+     * shots at the viewer's own position at full volume no matter how far away the
+     * shooter actually was. The only fallback kept is for entities that are known to
+     * be at the camera (the spectated player or local player themselves), which covers
+     * lookup races without misattributing other players' shots.
+     */
     private static LivingEntity resolveListener(int entityId) {
-        if (net.minecraft.client.Minecraft.getInstance().level != null) {
-            var entity = net.minecraft.client.Minecraft.getInstance().level.getEntity(entityId);
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        if (mc.level != null) {
+            var entity = mc.level.getEntity(entityId);
             if (entity instanceof LivingEntity le) return le;
         }
         var spectating = Flashback.getSpectatingPlayer();
-        return spectating != null ? spectating : net.minecraft.client.Minecraft.getInstance().player;
+        if (spectating != null && spectating.getId() == entityId) return spectating;
+        if (mc.player != null && mc.player.getId() == entityId) return mc.player;
+        return null;
     }
 
     private static String mapToAnimationInput(String path) {
