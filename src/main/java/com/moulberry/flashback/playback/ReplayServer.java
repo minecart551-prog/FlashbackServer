@@ -658,9 +658,11 @@ public class ReplayServer extends IntegratedServer {
                         ext.flashback$setCachedChunkId(index);
                     }
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
                 // Some mods are apparently incapable of returning a chunk when requesting it which causes an error here
                 // Why a mod would be designed to do that? Only god knows
+                Flashback.LOGGER.warn("[Diag] Exception while applying cached chunk {} - " +
+                        "chunk NOT forwarded to viewers and NOT marked sendable", index, e);
             }
         } else {
             Flashback.LOGGER.error("Missing cached level chunk: {}", index);
@@ -813,6 +815,8 @@ public class ReplayServer extends IntegratedServer {
             // Play initial snapshot
             ReplayReader replayReader = this.playableChunksByStart.get(0).getOrLoadReplayReader();
             replayReader.handleSnapshot(this);
+            Flashback.LOGGER.info("[Diag] Initial snapshot processed ({} replay viewers connected at that moment)",
+                    this.replayViewers.size());
         }
 
 //        this.accurateEntityPositions = this.pendingAccurateEntityPositions;
@@ -1084,7 +1088,9 @@ public class ReplayServer extends IntegratedServer {
                     for (long chunk : replayViewer.pendingChunks) {
                         ChunkPos pos = new ChunkPos(chunk);
                         ServerLevel level = replayViewer.serverLevel();
-                        replayViewer.trackChunk(pos, new ClientboundLevelChunkWithLightPacket(level.getChunk(pos.x, pos.z), level.getLightEngine(), null, null));
+                        LevelChunk levelChunk = level.getChunk(pos.x, pos.z);
+                        this.gamePacketHandler.logMissingBlockEntities(levelChunk, "viewer re-send");
+                        replayViewer.trackChunk(pos, new ClientboundLevelChunkWithLightPacket(levelChunk, level.getLightEngine(), null, null));
                     }
                     replayViewer.pendingChunks.clear();
 
