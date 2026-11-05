@@ -84,8 +84,11 @@ dependencies {
     modCompileOnly("maven.modrinth:bobby:5.0.1")
     modCompileOnly("maven.modrinth:simple-voice-chat:fabric-1.20.1-2.5.24")
     modCompileOnly("maven.modrinth:replaymod:1.20.1-2.6.19")
-    modCompileOnly(files("C:/Users/User/Documents/GitHub/TACZ-Refabricated/libs/simplebedrockmodel-fabric-2.3.0.1+mc1.20.1.jar"))
-    modCompileOnly(files("C:/Users/User/Documents/GitHub/TACZ-Refabricated/build/libs/TACZ-Refabricated-1.20.1-0.7.0-forge1.1.8-hotfix.jar"))
+    // TACZ compat: local jars from a sibling checkout of TACZ-Refabricated.
+    // Override with -Ptacz_dir=/path/to/TACZ-Refabricated if it lives elsewhere.
+    def taczDir = file(project.findProperty("tacz_dir") ?: "../TACZ-Refabricated")
+    modCompileOnly(files("${taczDir}/libs/simplebedrockmodel-fabric-2.3.0.1+mc1.20.1.jar"))
+    modCompileOnly(files("${taczDir}/build/libs/TACZ-Refabricated-1.20.1-0.7.0-forge1.1.8-hotfix.jar"))
 	modImplementation("maven.modrinth:modmenu:7.2.2")
 
 	// Create
