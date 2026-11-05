@@ -33,16 +33,23 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 
 public class AsyncReplaySaver {
 
-    private final ArrayBlockingQueue<Consumer<ReplayWriter>> tasks = new ArrayBlockingQueue<>(1024);
+    // Unbounded on purpose: a bounded queue makes submit() block the render thread once the
+    // saver falls behind (e.g. while serializing a big snapshot), freezing the game. Instead we
+    // let the backlog grow and warn about it (see submit below).
+    private final LinkedBlockingQueue<Consumer<ReplayWriter>> tasks = new LinkedBlockingQueue<>();
+    // LinkedBlockingQueue#size() is O(queue length); track the backlog with a counter instead
+    private final AtomicInteger pendingTasks = new AtomicInteger(0);
+    private final AtomicInteger nextBacklogWarn = new AtomicInteger(2048);
     private final AtomicReference<Throwable> error = new AtomicReference<>(null);
     private final AtomicBoolean shouldStop = new AtomicBoolean(false);
     private final AtomicBoolean hasStopped = new AtomicBoolean(false);
@@ -67,7 +74,15 @@ public class AsyncReplaySaver {
                         }
                     }
 
+                    this.pendingTasks.decrementAndGet();
+
+                    long taskStart = System.nanoTime();
                     task.accept(replayWriter);
+                    long taskElapsedMs = (System.nanoTime() - taskStart) / 1_000_000;
+                    if (taskElapsedMs > 1000) {
+                        Flashback.LOGGER.warn("[Flashback Record] Replay saver task took {}ms - this stalls snapshotting and chunk cache writes",
+                                taskElapsedMs);
+                    }
                 } catch (Throwable t) {
                     this.error.set(t);
                     this.hasStopped.set(true);
@@ -84,11 +99,16 @@ public class AsyncReplaySaver {
             throw new IllegalStateException("Cannot submit task to AsyncReplayWriter that has already stopped");
         }
 
-        while (true) {
-            try {
-                this.tasks.put(consumer);
-                break;
-            } catch (InterruptedException ignored) {}
+        this.tasks.offer(consumer);
+        int backlog = this.pendingTasks.incrementAndGet();
+
+        int warnThreshold = this.nextBacklogWarn.get();
+        if (backlog >= warnThreshold) {
+            Flashback.LOGGER.warn("[Flashback Record] Replay saver backlog is {} tasks - saving is falling behind recording",
+                    backlog);
+            this.nextBacklogWarn.compareAndSet(warnThreshold, warnThreshold * 2);
+        } else if (backlog <= warnThreshold / 8) {
+            this.nextBacklogWarn.compareAndSet(warnThreshold, 2048);
         }
     }
 
@@ -330,7 +350,9 @@ public class AsyncReplaySaver {
 
             Path levelChunkCachePath = this.recordFolder.resolve("level_chunk_caches").resolve(""+index);
             Files.createDirectories(levelChunkCachePath.getParent());
-            Files.write(levelChunkCachePath, bytes, StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.SYNC);
+            // No StandardOpenOption.SYNC here: fsyncing up to tens of MB of chunk caches
+            // stalls the saver thread and lets the task backlog grow.
+            Files.write(levelChunkCachePath, bytes, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (IOException e) {
             SneakyThrow.sneakyThrow(e);
         }

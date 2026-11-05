@@ -82,6 +82,7 @@ public class Recorder {
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     public static final int CHUNK_LENGTH_SECONDS = 5 * 60;
+    private static final int CHUNK_SNAPSHOT_BATCH_SIZE = 256;
 
     private final AsyncReplaySaver asyncReplaySaver;
 
@@ -761,6 +762,7 @@ public class Recorder {
     }
 
     public void writeSnapshot(boolean asActualSnapshot) {
+        long startNanos = System.nanoTime();
         if (asActualSnapshot) {
             this.asyncReplaySaver.submit(ReplayWriter::startSnapshot);
         }
@@ -956,18 +958,36 @@ public class Recorder {
                 level.pollLightUpdates();
             }
 
-            // We get the light data on this thread to avoid
-            // slowdown due to synchronization
+            // Flush the packets collected before the chunk data now, so the replay writer
+            // can start serializing them while we keep building chunk packets below.
+            this.asyncReplaySaver.writeGamePackets(gamePackets);
+            gamePackets.clear();
+
+            // Join and submit chunk packets in batches instead of accumulating every chunk
+            // packet in one giant list (at high render distance that's hundreds of MB and
+            // causes GC stalls on the render thread).
+            List<Packet<? super ClientGamePacketListener>> chunkBatch = new ArrayList<>(CHUNK_SNAPSHOT_BATCH_SIZE);
             for (PositionedTask positionedTask : levelChunkPacketTasks) {
+                // We get the light data on this thread to avoid
+                // slowdown due to synchronization
                 positionedTask.lightData = new ClientboundLightUpdatePacketData(positionedTask.pos,
                         level.getLightEngine(), null, null);
-            }
 
-            for (PositionedTask positionedTask : levelChunkPacketTasks) {
                 ClientboundLevelChunkWithLightPacket levelChunkWithLightPacket = positionedTask.task.join();
                 levelChunkWithLightPacket.lightData = positionedTask.lightData;
-                gamePackets.add(levelChunkWithLightPacket);
+                chunkBatch.add(levelChunkWithLightPacket);
+
+                if (chunkBatch.size() >= CHUNK_SNAPSHOT_BATCH_SIZE) {
+                    this.asyncReplaySaver.writeGamePackets(chunkBatch);
+                    chunkBatch.clear();
+                }
             }
+            if (!chunkBatch.isEmpty()) {
+                this.asyncReplaySaver.writeGamePackets(chunkBatch);
+            }
+
+            // Every task has been joined above, so this only stops the pool from being leaked.
+            pool.shutdown();
         }
 
         if (Flashback.getConfig().recordHotbar) {
@@ -1095,6 +1115,12 @@ public class Recorder {
 
         if (asActualSnapshot) {
             this.asyncReplaySaver.submit(ReplayWriter::endSnapshot);
+        }
+
+        long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
+        if (elapsedMs > 500) {
+            Flashback.LOGGER.warn("[Flashback Record] Snapshot took {}ms (asActualSnapshot={}) - this stalls the render thread",
+                    elapsedMs, asActualSnapshot);
         }
     }
 
