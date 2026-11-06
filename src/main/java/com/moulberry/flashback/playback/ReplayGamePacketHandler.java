@@ -111,6 +111,7 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
     private long lastEmptyForwardWarnMillis = 0;
     private long emptyForwardCount = 0;
     private long missingBlockEntityDiagCount = 0;
+    private int chunkApplyDiagCount = 0;
 
     private void forward(Packet<?> packet) {
         var viewers = this.replayServer.getReplayViewers();
@@ -132,9 +133,11 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
      * [Diag] Temporary instrumentation for invisible show blocks in replays.
      * Verifies that every block state requiring a block entity actually has one after a
      * chunk is applied (or when re-sent to a viewer), and that Yuushya show block entities
-     * carry their "Blocks" data.
+     * carry their "Blocks" data. If {@code packetTags} is provided, also reports whether the
+     * first missing position was present in the incoming packet's block entity tag list.
      */
-    public void logMissingBlockEntities(LevelChunk chunk, String context) {
+    public void logMissingBlockEntities(LevelChunk chunk, String context,
+                                        @Nullable List<ClientboundLevelChunkPacketData.BlockEntityInfo> packetTags) {
         int hasBlockEntity = 0;
         int missing = 0;
         int emptyShowBlockData = 0;
@@ -173,11 +176,35 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
             this.missingBlockEntityDiagCount++;
             long occurrence = this.missingBlockEntityDiagCount;
             if (occurrence <= 20 || occurrence % 100 == 0) {
-                Flashback.LOGGER.warn("[Diag] {} ({},{}): {}/{} block-entity states have NO block entity; first missing at {} (occurrence {})",
+                String inPacketList = "n/a";
+                int packetTagCount = -1;
+                if (packetTags != null) {
+                    packetTagCount = packetTags.size();
+                    int packedXZ = ((firstZ & 15) << 4) | (firstX & 15);
+                    boolean found = false;
+                    for (ClientboundLevelChunkPacketData.BlockEntityInfo info : packetTags) {
+                        if (info.packedXZ == packedXZ && info.y == firstY) {
+                            found = true;
+                            break;
+                        }
+                    }
+                    inPacketList = String.valueOf(found);
+                }
+                Flashback.LOGGER.warn("[Diag] {} ({},{}): {}/{} block-entity states have NO block entity; first missing at {} " +
+                                "(packet BE tags={}, first-missing-in-packet-list={}, occurrence {})",
                         context, chunkPos.x, chunkPos.z, missing, hasBlockEntity,
-                        new BlockPos(firstX, firstY, firstZ), occurrence);
+                        new BlockPos(firstX, firstY, firstZ), packetTagCount, inPacketList, occurrence);
             }
         }
+        if (packetTags != null && this.chunkApplyDiagCount < 5) {
+            this.chunkApplyDiagCount++;
+            Flashback.LOGGER.info("[Diag] {} ({},{}): baseline - packet BE tags={}, block-entity states={}, missing={}",
+                    context, chunkPos.x, chunkPos.z, packetTags.size(), hasBlockEntity, missing);
+        }
+    }
+
+    public void logMissingBlockEntities(LevelChunk chunk, String context) {
+        this.logMissingBlockEntities(chunk, context, null);
     }
 
     private void forward(Entity entity, Packet<?> packet) {
@@ -427,11 +454,19 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
         BlockPos blockPos = clientboundBlockEntityDataPacket.getPos();
         var blockEntityOptional = this.level().getBlockEntity(blockPos, clientboundBlockEntityDataPacket.getType());
         if (blockEntityOptional.isEmpty()) {
-            Flashback.LOGGER.warn("[Diag] BE-data packet at {} in dimension {}: NO block entity on replay server; " +
-                            "server-side load skipped, packet still forwarded (chunk loaded={}, block={})",
-                    blockPos, this.currentDimension,
-                    this.level().hasChunkAt(blockPos),
-                    this.level().getBlockState(blockPos).getBlock());
+            // Distinguish: thread guard (raw null while direct non-null) vs type mismatch (raw non-null) vs state issue
+            LevelChunk serverChunk = this.level().hasChunkAt(blockPos) ? this.level().getChunkAt(blockPos) : null;
+            BlockEntity directBe = serverChunk != null
+                    ? serverChunk.getBlockEntity(blockPos, LevelChunk.EntityCreationType.IMMEDIATE) : null;
+            BlockState state = this.level().getBlockState(blockPos);
+            BlockEntity rawLevelBe = this.level().getBlockEntity(blockPos);
+            Flashback.LOGGER.warn("[Diag] BE-data packet at {} in dimension {}: NO block entity (packet type={}); " +
+                            "server-side load skipped, packet still forwarded. chunk loaded={}, block={}, " +
+                            "state.hasBlockEntity={}, directChunkBe={} [direct null + hasBE => thread guard mismatch], " +
+                            "rawLevelBe={} [raw non-null + empty Optional => type mismatch]",
+                    blockPos, this.currentDimension, clientboundBlockEntityDataPacket.getType(),
+                    serverChunk != null, state.getBlock(), state.hasBlockEntity(),
+                    directBe, rawLevelBe);
         }
         blockEntityOptional.ifPresent(blockEntity -> {
             CompoundTag tag = clientboundBlockEntityDataPacket.getTag();
@@ -659,7 +694,7 @@ public class ReplayGamePacketHandler implements ClientGamePacketListener {
         var chunkData = levelChunkWithLightPacket.getChunkData();
 
         chunk.replaceWithPacketData(chunkData.getReadBuffer(), chunkData.getHeightmaps(), chunkData.getBlockEntitiesTagsConsumer(x, z));
-        this.logMissingBlockEntities(chunk, "chunk apply");
+        this.logMissingBlockEntities(chunk, "chunk apply", chunkData.blockEntitiesData);
 
         var lightData = levelChunkWithLightPacket.getLightData();
         this.applyLightData(levelLightEngine, x, z, lightData);
