@@ -742,7 +742,7 @@ public class ReplayServer extends IntegratedServer {
                 throw new IllegalStateException("Failed to initialize server");
             }
 
-            this.nextTickTimeNanos = Util.getMillis();
+            this.nextTickTimeNanos = Util.getNanos();
             this.nextTickTime = this.nextTickTimeNanos / 1000000;
             this.statusIcon = (ServerStatus.Favicon)this.loadStatusIcon().orElse(null);
             ServerLifecycleEvents.SERVER_STARTED.invoker().onServerStarted(this);
@@ -751,12 +751,14 @@ public class ReplayServer extends IntegratedServer {
             while (this.running) {
                 long nst = this.tickRateManager.nanosecondsPerTick();
                 long l = Util.getNanos() - this.nextTickTimeNanos;
-                if (l > 1000 * 1000 * 1000 + 20L * l && this.nextTickTime - this.lastOverloadWarning >= 10 * 1000 + 100L * l) {
-                    long m = l / nst;
-                    Flashback.LOGGER.warn("Can't keep up! Is the server overloaded? Running {}ms or {} ticks behind", (Object)(m / TimeUtil.NANOSECONDS_PER_MILLISECOND), (Object)m);
-                    this.nextTickTimeNanos += m * nst;
+                if (l > 2000L * 1000 * 1000) {
+                    if (this.nextTickTime - this.lastOverloadWarning >= 10 * 1000L) {
+                        Flashback.LOGGER.warn("Can't keep up! Is the server overloaded? Running {}ms or {} ticks behind",
+                                l / TimeUtil.NANOSECONDS_PER_MILLISECOND, l / nst);
+                        this.lastOverloadWarning = this.nextTickTime;
+                    }
+                    this.nextTickTimeNanos += l;
                     this.nextTickTime = this.nextTickTimeNanos / 1000000;
-                    this.lastOverloadWarning = this.nextTickTime;
                 }
 
 //                if (this.debugCommandProfilerDelayStart) {
