@@ -77,6 +77,7 @@ public class ReplayPlayer extends ServerPlayer {
 
     @Override
     public void trackChunk(ChunkPos chunkPos, Packet<?> packet) {
+        ReplayGamePacketHandler.logViewerChunkPacket(packet, "viewer trackChunk");
         this.trackingChunks.add(chunkPos.toLong());
         super.trackChunk(chunkPos, packet);
     }

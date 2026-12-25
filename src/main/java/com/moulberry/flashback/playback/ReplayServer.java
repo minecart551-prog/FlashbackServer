@@ -1092,7 +1092,9 @@ public class ReplayServer extends IntegratedServer {
                         ServerLevel level = replayViewer.serverLevel();
                         LevelChunk levelChunk = level.getChunk(pos.x, pos.z);
                         this.gamePacketHandler.logMissingBlockEntities(levelChunk, "viewer re-send");
-                        replayViewer.trackChunk(pos, new ClientboundLevelChunkWithLightPacket(levelChunk, level.getLightEngine(), null, null));
+                        ClientboundLevelChunkWithLightPacket viewerPacket = new ClientboundLevelChunkWithLightPacket(levelChunk, level.getLightEngine(), null, null);
+                        this.gamePacketHandler.logPacketShowBlocks(viewerPacket, "viewer re-send");
+                        replayViewer.trackChunk(pos, viewerPacket);
                     }
                     replayViewer.pendingChunks.clear();
 

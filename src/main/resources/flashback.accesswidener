@@ -139,8 +139,12 @@ accessible class net/minecraft/network/protocol/game/ClientboundLevelChunkPacket
 accessible field net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData$BlockEntityInfo packedXZ I
 accessible field net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData$BlockEntityInfo y I
 accessible field net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData$BlockEntityInfo type Lnet/minecraft/world/level/block/entity/BlockEntityType;
+mutable field net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData$BlockEntityInfo type Lnet/minecraft/world/level/block/entity/BlockEntityType;
 accessible field net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData$BlockEntityInfo tag Lnet/minecraft/nbt/CompoundTag;
 accessible field net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData buffer [B
+
+accessible field net/minecraft/network/protocol/game/ClientboundBlockEntityDataPacket type Lnet/minecraft/world/level/block/entity/BlockEntityType;
+mutable field net/minecraft/network/protocol/game/ClientboundBlockEntityDataPacket type Lnet/minecraft/world/level/block/entity/BlockEntityType;
 
 # Recording
 accessible field net/minecraft/server/level/ServerEntity positionCodec Lnet/minecraft/network/protocol/game/VecDeltaCodec;

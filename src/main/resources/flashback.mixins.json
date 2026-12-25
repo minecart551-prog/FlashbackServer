@@ -77,6 +77,7 @@
     "compat.voice_chat.MixinVoiceChatClientVoicechat",
     "compat.voice_chat.MixinVoiceChatRenderEvents",
     "compat.voice_chat.MixinVoiceChatSoundManager",
+    "compat.yuushya.MixinShowBlockModel",
     "playback.MixinAbstractMinecart",
     "playback.MixinAttributeInstance",
     "playback.MixinBoat",
